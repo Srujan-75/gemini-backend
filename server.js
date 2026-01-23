@@ -16,48 +16,50 @@ let used = 0;
 
 app.post("/generate", async (req, res) => {
   try {
-    if (used >= DAILY_LIMIT) {
-      return res.status(429).send("Free limit exceeded");
+    const { topic } = req.body;
+
+    if (!topic) {
+      return res.status(400).json({ error: "Topic is required" });
     }
 
-    used++;
-
-    const topic = req.body.topic;
-
-    // Get trusted text from Wikipedia
-    const wiki = await axios.get(
-      `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(topic)}`
-    );
-
-    const text = wiki.data.extract;
-
-    if (!text) {
-      return res.status(400).send("No content found");
-    }
-
-    // Gemini (ONLY rephrasing)
-    const model = genAI.getGenerativeModel({ model: "gemini-1.5-flash" });
+    const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
+    const model = genAI.getGenerativeModel({ model: "gemini-pro" });
 
     const prompt = `
-Use ONLY the content below.
-Do NOT add new facts.
-Create 5 MCQs.
-Output JSON only.
+Create 5 multiple choice questions on "${topic}".
 
-CONTENT:
-${text}
+Rules:
+- Use ONLY factual, well-known textbook knowledge
+- Do NOT invent facts
+- Each question must have 4 options
+- Return STRICT JSON in this format:
+
+{
+  "questions": [
+    {
+      "question": "...",
+      "options": ["A", "B", "C", "D"],
+      "correct": 0
+    }
+  ]
+}
 `;
 
     const result = await model.generateContent(prompt);
-    const questions = JSON.parse(result.response.text());
+    const text = result.response.text();
 
-    res.json({ questions });
+    // 🔥 THIS IS CRITICAL
+    const json = JSON.parse(text);
 
-  } catch (e) {
-    res.status(500).send("Error");
+    res.json(json);
+
+  } catch (err) {
+    console.error("GENERATION ERROR:", err);
+
+    // 🔴 ALWAYS RETURN JSON
+    res.status(500).json({
+      error: "AI generation failed",
+      details: err.message
+    });
   }
-});
-
-app.listen(3000, () => {
-  console.log("Backend running on http://localhost:3000");
 });
