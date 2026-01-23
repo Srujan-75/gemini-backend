@@ -1,24 +1,7 @@
-require("dotenv").config();
-const express = require("express");
-const cors = require("cors");
-const { GoogleGenerativeAI } = require("@google/generative-ai");
-
-const app = express();
-app.use(cors());
-app.use(express.json());
-
-if (!process.env.GEMINI_API_KEY) {
-  throw new Error("GEMINI_API_KEY not set");
-}
-
-const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
-
-let DAILY_LIMIT = 20;
-let used = 0;
-
 app.post("/generate", async (req, res) => {
   try {
     const { topic } = req.body;
+
     if (!topic) {
       return res.status(400).json({ error: "Topic is required" });
     }
@@ -27,17 +10,35 @@ app.post("/generate", async (req, res) => {
       return res.status(429).json({ error: "Daily AI limit reached" });
     }
 
-    const model = genAI.getGenerativeModel({
-      model: "gemini-pro",
-      generationConfig: {
-        responseMimeType: "application/json"
-      }
-    });
+    const prompt = `
+Create 5 multiple-choice questions on "${topic}".
 
-    const prompt = `Create 5 MCQs on "${topic}" strictly in JSON format.`;
+Rules:
+- Use factual, textbook-level knowledge
+- Do NOT invent facts
+- Each question must have 4 options
+- Return ONLY valid JSON in this format:
+
+{
+  "questions": [
+    {
+      "question": "...",
+      "options": ["A", "B", "C", "D"],
+      "correct": 0
+    }
+  ]
+}
+`;
 
     const result = await model.generateContent(prompt);
-    const json = JSON.parse(result.response.text());
+    const text = result.response.text();
+
+    const jsonMatch = text.match(/\{[\s\S]*\}/);
+    if (!jsonMatch) {
+      throw new Error("AI did not return valid JSON");
+    }
+
+    const json = JSON.parse(jsonMatch[0]);
 
     used++;
     res.json(json);
@@ -49,9 +50,4 @@ app.post("/generate", async (req, res) => {
       details: err.message
     });
   }
-});
-
-const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => {
-  console.log("Server running on port", PORT);
 });
